@@ -48,9 +48,32 @@ async function loadAppInternal(){
  if(!session)return;
  teamDrafts.clear();dirtyTeamDivisions.clear();
  const userId = session.user.id;
- const {data:me,error}=await db.from('group_members').select('id,role').eq('group_id',cfg.GROUP_ID).eq('user_id',userId).eq('active',true).maybeSingle();
- if(error)throw error;if(!me){await db.auth.signOut();throw new Error('Esta conta não está cadastrada como integrante ativo do grupo.')}
- admin=me.role==='admin';document.querySelectorAll('.admin-only').forEach(el=>show(el.id?el.id:el,admin));
+
+console.group('🔎 DEBUG - AUTENTICAÇÃO MEUFUT');
+console.log('Supabase URL:', cfg.SUPABASE_URL);
+console.log('GROUP_ID configurado:', cfg.GROUP_ID);
+console.log('Usuário autenticado:', userId);
+console.log('Email:', session.user.email);
+
+const { data: me, error } = await db
+  .from('group_members')
+  .select('id, group_id, user_id, display_name, role, active')
+  .eq('group_id', cfg.GROUP_ID)
+  .eq('user_id', userId)
+  .eq('active', true)
+  .maybeSingle();
+
+console.log('Resultado da consulta:', me);
+console.log('Erro Supabase:', error);
+console.groupEnd();
+
+if (error) throw error;
+
+if (!me) {
+  throw new Error(
+    `Integrante não encontrado. GROUP_ID: ${cfg.GROUP_ID} | USER_ID: ${userId}`
+  );
+}admin=me.role==='admin';document.querySelectorAll('.admin-only').forEach(el=>show(el.id?el.id:el,admin));
  const a=await db.from('group_members').select('id,display_name,skill_level,attack_level,defense_level,historical_level,active,is_goalkeeper,is_line_goalkeeper,is_fixed').eq('group_id',cfg.GROUP_ID).eq('active',true).order('display_name');if(a.error)throw a.error;members=a.data||[];populateCashMembers();updateCashFields();
  const b=await db.from('matches').select('id,title,starts_at,location,player_limit,status,closed_at,vest_washer_member_id,vest_washer_name').eq('group_id',cfg.GROUP_ID).order('starts_at');if(b.error)throw b.error;
  // Keep the next open games at the top, followed by history (newest completed first).
@@ -62,6 +85,7 @@ async function loadAppInternal(){
    const aDate=new Date(a.starts_at).getTime(),bDate=new Date(b.starts_at).getTime();
    return a.status==='scheduled'?aDate-bDate:bDate-aDate;
   });
+ show('quick-match-admin',admin&&matches.length>0&&!matches.some(match=>match.status==='scheduled'));
  await renderPlayers();await renderMatches();await renderTeams();await renderCash();renderStats();populateMatches();await loadMatchHistory('history-games-admin');
 }
 $('player-form').addEventListener('submit',async e=>{
@@ -144,6 +168,27 @@ async function renderPlayers(){
   await renderPlayers();
  }));
  el.querySelectorAll('[data-disable]').forEach(x=>x.onclick=async()=>{if(!confirm('Desativar jogador?'))return;const {error}=await db.from('group_members').update({active:false}).eq('id',x.dataset.disable).eq('group_id',cfg.GROUP_ID);if(error)toast(error.message);else await loadApp();});
+}
+$('quick-match-admin').addEventListener('click',()=>createQuickMatch(false));
+$('quick-match-public').addEventListener('click',()=>createQuickMatch(true));
+async function createQuickMatch(isPublic){
+ const button=$(isPublic?'quick-match-public':'quick-match-admin');
+ if(button.disabled)return;
+ button.disabled=true;
+ const oldText=button.textContent;button.textContent='Criando…';
+ try{
+  const {data,error}=await db.rpc('create_quick_match',{p_group_id:cfg.GROUP_ID,p_token:isPublic?publicGroupToken:null});
+  if(error)throw error;
+  const created=Array.isArray(data)?data[0]:data;
+  if(!created)throw new Error('O jogo não foi retornado pelo servidor.');
+  toast(`Jogo criado: ${created.match_title||created.title||'Jogo'}`);
+  if(isPublic){await loadGroupAttendance(publicGroupToken,created.match_id||created.id);}
+  else{await loadApp();}
+ }catch(error){
+  toast(error.message||'Não foi possível criar o jogo rápido.');
+  if(isPublic){try{await loadGroupAttendance(publicGroupToken)}catch(_){}}
+  else{try{await loadApp()}catch(_){}}
+ }finally{button.disabled=false;button.textContent=oldText;}
 }
 $('match-form').addEventListener('submit',async e=>{
  e.preventDefault();
@@ -990,6 +1035,7 @@ async function loadAttendance(token,preserveMemberId=null){
 async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=null){
  publicGroupToken=token;
  publicToken=null;
+ show('quick-match-public',false);
  show('public-match-wrap',true);
  $('yes').disabled=$('no').disabled=true;
  $('public-match-select').disabled=true;
@@ -1004,6 +1050,10 @@ async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=n
  }
  publicGroupMatches=Array.from(new Map((data||[]).map(match=>[match.match_id,match])).values());
  if(!publicGroupMatches.length){
+  const quickStatus=await db.rpc('get_group_quick_match_status',{p_token:token});
+  show('quick-match-public',!quickStatus.error&&quickStatus.data===true);
+  const quickButton=$('quick-match-public');
+  if(quickButton)quickButton.disabled=false;
   activePublicMatchId=null;
   $('public-title').textContent='Nenhum jogo disponível';
   $('public-meta').textContent='';
@@ -1015,7 +1065,7 @@ async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=n
   $('add-guest-button').disabled=true;
   show('guest-registration',false);
   show('public-roster-summary',false);
-  msg('public-message','Não há jogos agendados neste grupo ou o link não é mais válido. Peça ao administrador para verificar.',true);
+  msg('public-message',quickStatus.data===true?'Ainda não tem jogo aberto. Se quiser, alguém da turma pode criar o jogo da semana.':'Não há jogos disponíveis neste grupo. Peça ao administrador para verificar.',quickStatus.error||quickStatus.data!==true);
   return;
  }
  const select=$('public-match-select');

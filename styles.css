@@ -141,3 +141,5 @@
  .history-scoreline>span{max-width:100%;font-size:.9rem}
  .history-scoreline strong{font-size:1.4rem}
 }
+
+.match-form-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.match-form-actions button{min-height:44px}@media(max-width:700px){.match-form-actions{display:grid;grid-template-columns:1fr}.match-form-actions button{width:100%}}
