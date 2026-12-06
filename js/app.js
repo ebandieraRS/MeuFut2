@@ -1055,6 +1055,13 @@ async function loadAttendance(token,preserveMemberId=null){
 async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=null){
  publicGroupToken=token;
  publicToken=null;
+ // Public navigation is available to everyone who has the group's attendance link.
+ const publicLinks=$('public-group-links');
+ if(publicLinks){
+  $('public-history-link').href=`?historico=${encodeURIComponent(token)}`;
+  $('public-balance-link').href=`?caixa=${encodeURIComponent(token)}`;
+  show('public-group-links',true);
+ }
  show('quick-match-public',false);
  show('public-match-wrap',true);
  $('yes').disabled=$('no').disabled=true;
