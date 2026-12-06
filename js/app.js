@@ -8,25 +8,46 @@ const levelText=v=>levelNumber(v).toFixed(1);
 const validLevel=v=>Number.isFinite(Number(v))&&Number(v)>=1&&Number(v)<=5&&Math.abs(Number(v)*10-Math.round(Number(v)*10))<0.00001;
 const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);
 let db, session, admin=false, members=[], matches=[], publicPlayers=[], publicToken=null, publicGroupToken=null, publicGroupMatches=[], activePublicMatchId=null;
+let activeGroupId=null, activeGroupName=null, userGroups=[];
 let teamDrafts=new Map(), dirtyTeamDivisions=new Set(), matchHistoryById=new Map();
-const cfgReady=cfg&&cfg.SUPABASE_URL?.startsWith('https://')&&!cfg.SUPABASE_URL.includes('SEU-PROJETO')&&cfg.SUPABASE_PUBLISHABLE_KEY&&!cfg.SUPABASE_PUBLISHABLE_KEY.includes('SUA_CHAVE')&&cfg.GROUP_ID&&!cfg.GROUP_ID.includes('UUID-');
+const cfgReady=cfg&&cfg.SUPABASE_URL?.startsWith('https://')&&!cfg.SUPABASE_URL.includes('SEU-PROJETO')&&cfg.SUPABASE_PUBLISHABLE_KEY&&!cfg.SUPABASE_PUBLISHABLE_KEY.includes('SUA_CHAVE');
 function toast(s){$('toast').textContent=s;show('toast');setTimeout(()=>show('toast',false),3500)}
 function msg(id,s,error=false){$(id).textContent=s;$(id).classList.toggle('error',error)}
-function setup(){if(!cfgReady||!window.supabase){show('setup');$('setup').textContent='Edite js/config.js com a URL, publishable key e UUID do grupo Supabase.';return false}db=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);return true}
+function setup(){if(!cfgReady||!window.supabase){show('setup');$('setup').textContent='Edite js/config.js com a URL e a publishable key do Supabase.';return false}db=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);return true}
 async function init(){
  const q=new URLSearchParams(location.search);
- if(q.has('historico')){if(!setup())return;show('public-history');await loadMatchHistory('history-games-public');return}
+ if(q.has('historico')){if(!setup())return;show('public-history');const token=q.get('historico');await loadMatchHistory('history-games-public',token==='1'?null:token);return}
  if(q.has('grupo')){if(!setup())return;show('public-attendance');await loadGroupAttendance(q.get('grupo'));return}
  if(q.has('attendance')){if(!setup())return;show('public-attendance');await loadAttendance(q.get('attendance'));return}
- if(q.has('caixa')){if(!setup())return;show('public-balance');await loadPublicBalance();return}
+ if(q.has('caixa')){if(!setup())return;show('public-balance');await loadPublicBalance(q.get('caixa'));return}
  if(!setup()){show('login');return}
  const {data}=await db.auth.getSession();session=data.session;renderAuth();
- db.auth.onAuthStateChange((_e,s)=>{session=s;renderAuth();if(session)loadApp().catch(e=>toast(e.message))});
+ db.auth.onAuthStateChange((_e,s)=>{session=s;renderAuth();if(session)loadApp().catch(e=>msg('login-message',e.message,true));else{activeGroupId=null;userGroups=[];}});
  if(session)await loadApp();
 }
-function renderAuth(){show('login',!session);show('dashboard',!!session);show('logout',!!session)}
+function renderAuth(){show('login',!session);show('dashboard',!!session);show('logout',!!session);if(!session){show('group-switcher-wrap',false);document.querySelectorAll('.header-link.admin-only').forEach(el=>show(el.id,false));}}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();msg('login-message','Entrando…');const {data,error}=await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});if(error)return msg('login-message',error.message,true);session=data.session;renderAuth();try{await loadApp()}catch(err){msg('login-message',err.message,true)}});
-$('logout').addEventListener('click',async()=>{await db.auth.signOut();session=null;renderAuth()});
+$('logout').addEventListener('click',async()=>{await db.auth.signOut();session=null;activeGroupId=null;userGroups=[];renderAuth()});
+$('signup-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const displayName=$('signup-name').value.trim(),groupName=$('signup-group').value.trim(),email=$('signup-email').value.trim(),password=$('signup-password').value;
+ if(displayName.length<2||groupName.length<2||password.length<8)return msg('signup-message','Informe seu nome, um nome para o grupo e uma senha com pelo menos 8 caracteres.',true);
+ const button=$('signup-button');button.disabled=true;msg('signup-message','Criando sua conta e seu grupo…');
+ try{
+  const {data,error}=await db.auth.signUp({email,password,options:{data:{display_name:displayName,group_name:groupName,meufut_create_group:true}}});
+  if(error)throw error;
+  if(data.session){session=data.session;renderAuth();await loadApp();msg('signup-message','Conta e grupo criados com sucesso.');}
+  else{msg('signup-message','Conta criada! Confira seu e-mail para confirmar o cadastro. Seu grupo será criado automaticamente junto com a conta.');}
+ }catch(error){msg('signup-message',error.message||'Não foi possível criar a conta.',true)}
+ finally{button.disabled=false;}
+});
+$('group-switcher').addEventListener('change',async e=>{
+ const next=e.target.value;
+ if(!userGroups.some(g=>g.group_id===next))return;
+ activeGroupId=next;localStorage.setItem('meufut.activeGroupId',next);
+ const selected=userGroups.find(g=>g.group_id===next);activeGroupName=selected?.group_name||'Meu grupo';
+ try{await loadApp()}catch(error){toast(error.message)}
+});
 $('refresh').addEventListener('click',()=>loadApp().catch(e=>toast(e.message)));
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.tabpage').forEach(x=>x.classList.toggle('hidden',x.id!=='tab-'+b.dataset.tab));if(b.dataset.tab==='history')loadMatchHistory('history-games-admin')}));
 $('refresh-history').addEventListener('click',()=>loadMatchHistory('history-games-admin'));
@@ -44,38 +65,32 @@ function loadApp() {
  appLoadPromise = loadAppInternal().finally(() => { appLoadPromise = null; });
  return appLoadPromise;
 }
+async function refreshGroupPublicLinks(){
+ const {data:token,error}=await db.rpc('get_group_attendance_link',{p_group_id:activeGroupId});
+ if(error||!token)return;
+ const historyLink=document.querySelector('[data-public-history-link]');
+ const balanceLink=document.querySelector('[data-public-balance-link]');
+ if(historyLink)historyLink.href=`?historico=${encodeURIComponent(token)}`;
+ if(balanceLink)balanceLink.href=`?caixa=${encodeURIComponent(token)}`;
+}
 async function loadAppInternal(){
  if(!session)return;
  teamDrafts.clear();dirtyTeamDivisions.clear();
  const userId = session.user.id;
-
-console.group('🔎 DEBUG - AUTENTICAÇÃO MEUFUT');
-console.log('Supabase URL:', cfg.SUPABASE_URL);
-console.log('GROUP_ID configurado:', cfg.GROUP_ID);
-console.log('Usuário autenticado:', userId);
-console.log('Email:', session.user.email);
-
-const { data: me, error } = await db
-  .from('group_members')
-  .select('id, group_id, user_id, display_name, role, active')
-  .eq('group_id', cfg.GROUP_ID)
-  .eq('user_id', userId)
-  .eq('active', true)
-  .maybeSingle();
-
-console.log('Resultado da consulta:', me);
-console.log('Erro Supabase:', error);
-console.groupEnd();
-
-if (error) throw error;
-
-if (!me) {
-  throw new Error(
-    `Integrante não encontrado. GROUP_ID: ${cfg.GROUP_ID} | USER_ID: ${userId}`
-  );
-}admin=me.role==='admin';document.querySelectorAll('.admin-only').forEach(el=>show(el.id?el.id:el,admin));
- const a=await db.from('group_members').select('id,display_name,skill_level,attack_level,defense_level,historical_level,active,is_goalkeeper,is_line_goalkeeper,is_fixed').eq('group_id',cfg.GROUP_ID).eq('active',true).order('display_name');if(a.error)throw a.error;members=a.data||[];populateCashMembers();updateCashFields();
- const b=await db.from('matches').select('id,title,starts_at,location,player_limit,status,closed_at,vest_washer_member_id,vest_washer_name').eq('group_id',cfg.GROUP_ID).order('starts_at');if(b.error)throw b.error;
+ const {data:groupRows,error:groupsError}=await db.rpc('get_my_football_groups');
+ if(groupsError)throw groupsError;
+ userGroups=(groupRows||[]).map(row=>({member_id:row.member_id,group_id:row.group_id,role:row.member_role,group_name:row.group_name||'Meu grupo'}));
+ if(!userGroups.length)throw new Error('Sua conta ainda não possui um grupo ativo. Se acabou de se cadastrar, confirme seu e-mail e entre novamente.');
+ const remembered=localStorage.getItem('meufut.activeGroupId');
+ const selected=userGroups.find(g=>g.group_id===remembered)||userGroups[0];
+ activeGroupId=selected.group_id;activeGroupName=selected.group_name;localStorage.setItem('meufut.activeGroupId',activeGroupId);
+ const switcher=$('group-switcher');
+ switcher.innerHTML=userGroups.map(g=>`<option value="${g.group_id}">${esc(g.group_name)}</option>`).join('');
+ switcher.value=activeGroupId;show('group-switcher-wrap',userGroups.length>1);
+ const me={id:selected.member_id,role:selected.role};
+ admin=me.role==='admin';document.querySelectorAll('.admin-only').forEach(el=>show(el.id?el.id:el,admin));
+ const a=await db.from('group_members').select('id,display_name,skill_level,attack_level,defense_level,historical_level,active,is_goalkeeper,is_line_goalkeeper,is_fixed').eq('group_id',activeGroupId).eq('active',true).order('display_name');if(a.error)throw a.error;members=a.data||[];populateCashMembers();updateCashFields();
+ const b=await db.from('matches').select('id,title,starts_at,location,player_limit,status,closed_at,vest_washer_member_id,vest_washer_name').eq('group_id',activeGroupId).order('starts_at');if(b.error)throw b.error;
  // Keep the next open games at the top, followed by history (newest completed first).
  const statusRank={scheduled:0,completed:1,cancelled:2};
  matches=Array.from(new Map((b.data||[]).map(match=>[match.id,match])).values())
@@ -87,13 +102,14 @@ if (!me) {
   });
  show('quick-match-admin',admin&&matches.length>0&&!matches.some(match=>match.status==='scheduled'));
  await renderPlayers();await renderMatches();await renderTeams();await renderCash();renderStats();populateMatches();await loadMatchHistory('history-games-admin');
+ await refreshGroupPublicLinks();
 }
 $('player-form').addEventListener('submit',async e=>{
  e.preventDefault();
  const attack=Number($('player-attack').value),defense=Number($('player-defense').value),history=Number($('player-history').value);
  if(!validLevel(attack)||!validLevel(defense)||!validLevel(history))return toast('Informe os três níveis entre 1,0 e 5,0, com uma casa decimal.');
  const payload={
-  group_id:cfg.GROUP_ID,
+  group_id:activeGroupId,
   display_name:$('player-name').value.trim(),
   skill_level:Math.round((attack+defense+history)/3),
   attack_level:attack,
@@ -159,7 +175,7 @@ async function renderPlayers(){
   const id=x.dataset.player,field=x.dataset.playerFlag,next=x.checked;
   const player=members.find(p=>p.id===id);
   x.disabled=true;
-  const {error}=await db.from('group_members').update({[field]:next}).eq('id',id).eq('group_id',cfg.GROUP_ID);
+  const {error}=await db.from('group_members').update({[field]:next}).eq('id',id).eq('group_id',activeGroupId);
   x.disabled=false;
   if(error){x.checked=!next;toast('Não foi possível salvar a marcação: '+error.message);return;}
   if(player)player[field]=next;
@@ -167,7 +183,7 @@ async function renderPlayers(){
   toast(`${labels[field]} ${next?'ativado':'desativado'} para ${player?.display_name||'jogador'}.`);
   await renderPlayers();
  }));
- el.querySelectorAll('[data-disable]').forEach(x=>x.onclick=async()=>{if(!confirm('Desativar jogador?'))return;const {error}=await db.from('group_members').update({active:false}).eq('id',x.dataset.disable).eq('group_id',cfg.GROUP_ID);if(error)toast(error.message);else await loadApp();});
+ el.querySelectorAll('[data-disable]').forEach(x=>x.onclick=async()=>{if(!confirm('Desativar jogador?'))return;const {error}=await db.from('group_members').update({active:false}).eq('id',x.dataset.disable).eq('group_id',activeGroupId);if(error)toast(error.message);else await loadApp();});
 }
 $('quick-match-admin').addEventListener('click',()=>createQuickMatch(false));
 $('quick-match-public').addEventListener('click',()=>createQuickMatch(true));
@@ -177,7 +193,7 @@ async function createQuickMatch(isPublic){
  button.disabled=true;
  const oldText=button.textContent;button.textContent='Criando…';
  try{
-  const {data,error}=await db.rpc('create_quick_match',{p_group_id:cfg.GROUP_ID,p_token:isPublic?publicGroupToken:null});
+  const {data,error}=await db.rpc('create_quick_match',{p_group_id:isPublic?null:activeGroupId,p_token:isPublic?publicGroupToken:null});
   if(error)throw error;
   const created=Array.isArray(data)?data[0]:data;
   if(!created)throw new Error('O jogo não foi retornado pelo servidor.');
@@ -199,7 +215,7 @@ $('match-form').addEventListener('submit',async e=>{
  const date=new Date(dateValue);
  if(!dateValue||Number.isNaN(date.getTime()))return toast('Informe uma data e hora válidas.');
  const {error}=await db.from('matches').insert({
-  group_id:cfg.GROUP_ID,
+  group_id:activeGroupId,
   title:matchTitle,
   starts_at:date.toISOString(),
   location:$('match-location').value.trim()||null,
@@ -365,7 +381,7 @@ async function deleteMatch(matchId){
  if(!match)return toast('Jogo não encontrado. Atualize a página e tente novamente.');
  const warning=`Deseja realmente excluir o jogo "${match.title}" (${dt(match.starts_at)})?\n\nEsta ação remove o jogo, as presenças, os links e os times associados. Não pode ser desfeita.`;
  if(!confirm(warning))return;
- const {error}=await db.from('matches').delete().eq('id',matchId).eq('group_id',cfg.GROUP_ID);
+ const {error}=await db.from('matches').delete().eq('id',matchId).eq('group_id',activeGroupId);
  if(error){
   console.error('Erro ao excluir jogo:',error);
   return toast('Não foi possível excluir o jogo: '+error.message);
@@ -424,7 +440,7 @@ async function shareMatchInviteToWhatsApp(matchId){
  // Open a blank tab synchronously so the browser does not block WhatsApp after the RPC returns.
  const popup=window.open('about:blank','_blank');
  try{
-  const {data,error}=await db.rpc('get_group_attendance_link',{p_group_id:cfg.GROUP_ID});
+  const {data,error}=await db.rpc('get_group_attendance_link',{p_group_id:activeGroupId});
   if(error)throw error;
   if(!data){if(popup&&!popup.closed)popup.close();return toast('Ainda não existe um link do grupo. Gere um novo link antes de avisar a turma.');}
   const message=buildMatchInviteMessage(match,data);
@@ -448,7 +464,7 @@ async function copyLinkToClipboard(url,successMessage){
 async function makeGroupAttendanceLink(){
  if(!admin)return toast('Somente administradores podem gerar o link do grupo.');
  if(!confirm('Gerar um NOVO link para o grupo? O link atual deixará de funcionar e deverá ser substituído em todos os lugares onde foi compartilhado.'))return;
- const {data,error}=await db.rpc('create_group_attendance_link',{p_group_id:cfg.GROUP_ID});
+ const {data,error}=await db.rpc('create_group_attendance_link',{p_group_id:activeGroupId});
  if(error)return toast('Não foi possível gerar o novo link do grupo: '+error.message);
  if(!data)return toast('O banco não retornou o novo link.');
  const url=groupAttendanceUrl(data);
@@ -459,7 +475,7 @@ async function copyExistingGroupAttendanceLink(){
  const button=$('copy-group-attendance-link');
  button.disabled=true;
  try{
-  const {data,error}=await db.rpc('get_group_attendance_link',{p_group_id:cfg.GROUP_ID});
+  const {data,error}=await db.rpc('get_group_attendance_link',{p_group_id:activeGroupId});
   if(error){
    console.error('Erro ao recuperar o link do grupo:',error);
    return toast('Não foi possível recuperar o link existente: '+error.message);
@@ -564,7 +580,7 @@ $('draw-form').addEventListener('submit',async e=>{
  const attendanceRows=attendance||[];
  const inactiveConfirmed=attendanceRows.filter(row=>row.group_members && row.group_members.active===false).length;
  const players=Array.from(new Map(attendanceRows
-  .filter(row=>row.group_members && row.group_members.active===true && row.group_members.id===row.member_id && row.group_members.group_id===cfg.GROUP_ID)
+  .filter(row=>row.group_members && row.group_members.active===true && row.group_members.id===row.member_id && row.group_members.group_id===activeGroupId)
   .map(row=>row.group_members).map(player=>[player.id,player])).values())
   .map(player=>({
    ...player,
@@ -800,14 +816,14 @@ $('cash-type').addEventListener('change',updateCashFields);
 $('cash-month').addEventListener('change',updateCashDescription);
 $('cash-match').addEventListener('change',updateCashDescription);
 async function renderCash(){
- const {data:bal,error}=await db.rpc('get_group_balance',{p_group_id:cfg.GROUP_ID});
+ const {data:bal,error}=await db.rpc('get_group_balance',{p_group_id:activeGroupId});
  if(error)throw error;
  $('cash-balance').textContent=money(bal);
  $('balance').textContent=money(bal);
  const el=$('transactions');el.innerHTML='';if(!admin)return;
  const {data:rows,error:err}=await db.from('cash_transactions')
   .select('type,amount_cents,description,occurred_at,member_id,reference_month,group_members(display_name)')
-  .eq('group_id',cfg.GROUP_ID).order('occurred_at',{ascending:false}).limit(100);
+  .eq('group_id',activeGroupId).order('occurred_at',{ascending:false}).limit(100);
  if(err)throw err;
  if(!rows?.length){el.innerHTML='<div class="empty">Nenhuma movimentação.</div>';return;}
  rows.forEach(t=>{
@@ -848,7 +864,7 @@ $('cash-form').addEventListener('submit',async e=>{
  }
  $('cash-description').value=description;
  const payload={
-  group_id:cfg.GROUP_ID,
+  group_id:activeGroupId,
   type,
   amount_cents:Math.round(value*100),
   description,
@@ -869,7 +885,7 @@ $('cash-form').addEventListener('submit',async e=>{
  await renderCash();
 });
 function renderStats(){const m=matches.find(x=>x.status==='scheduled'&&new Date(x.starts_at)>=new Date());$('next-game').textContent=m?.title||'—';$('next-date').textContent=m?dt(m.starts_at):'Nenhum jogo futuro';if(!m){$('confirmed').textContent='0';return}db.from('attendance').select('id',{count:'exact',head:true}).eq('match_id',m.id).eq('status','confirmed').then(r=>{if(!r.error)$('confirmed').textContent=String(r.count||0)})}
-async function loadPublicBalance(){const {data,error}=await db.rpc('get_group_balance',{p_group_id:cfg.GROUP_ID});if(error){msg('balance-message','Não foi possível consultar o saldo: '+error.message,true);return}$('public-balance-value').textContent=money(data)}
+async function loadPublicBalance(token){if(!token||token==='1'){msg('balance-message','Link do caixa inválido. Solicite o link atualizado ao administrador.',true);return}const {data,error}=await db.rpc('get_public_group_balance',{p_token:token});if(error||data===null){msg('balance-message','Link do caixa inválido ou expirado. Solicite um link atualizado ao administrador.',true);return}$('public-balance-value').textContent=money(data)}
 function buildMatchResultWhatsAppMessage(game){
  const teams=Array.isArray(game?.teams)?game.teams:[];
  if(!game||!teams.length)return '';
@@ -893,10 +909,14 @@ function buildMatchResultWhatsAppMessage(game){
  }
  return rows.join('\n').trim();
 }
-async function loadMatchHistory(containerId){
+async function loadMatchHistory(containerId,publicToken=null){
  const el=$(containerId);if(!el||!db)return;
+ if(containerId==='history-games-public'&&!publicToken){el.innerHTML='<div class="empty history-error">Link do histórico inválido. Solicite o link atualizado ao administrador do grupo.</div>';return;}
  el.innerHTML='<div class="empty">Carregando histórico…</div>';
- const {data,error}=await db.rpc('get_public_match_history',{p_group_id:cfg.GROUP_ID});
+ const result=publicToken
+  ? await db.rpc('get_public_match_history_by_token',{p_token:publicToken})
+  : await db.rpc('get_public_match_history',{p_group_id:activeGroupId});
+ const {data,error}=result;
  if(error){
   el.innerHTML=`<div class="empty history-error">Não foi possível carregar o histórico. Confirme se a migração <b>013_public_match_history.sql</b> foi executada no Supabase.<small>${esc(error.message)}</small></div>`;
   return;

@@ -143,3 +143,6 @@
 }
 
 .match-form-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.match-form-actions button{min-height:44px}@media(max-width:700px){.match-form-actions{display:grid;grid-template-columns:1fr}.match-form-actions button{width:100%}}
+
+/* Cadastro público e seleção dinâmica de grupo */
+.auth-landing{max-width:980px;margin:5vh auto 30px}.auth-intro{text-align:center;max-width:650px;margin:0 auto 28px}.auth-intro h1{font-size:clamp(2rem,5vw,3.3rem);line-height:1.08;margin:8px 0 12px}.auth-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.auth-form{display:grid;gap:12px}.auth-form h2{margin:0 0 4px}.auth-form .message{margin:0}.group-switcher{display:flex;align-items:center;gap:6px;font-size:.8rem;font-weight:700}.group-switcher select{width:auto;max-width:190px;margin:0;padding:6px 8px;min-height:36px}.form>.actions{grid-column:1/-1;flex-wrap:wrap}.form>.actions button{flex:1}@media(max-width:700px){.auth-panels{grid-template-columns:1fr}.auth-landing{margin:2vh auto 24px}.group-switcher{width:100%;justify-content:flex-end}.group-switcher select{max-width:65vw}}
