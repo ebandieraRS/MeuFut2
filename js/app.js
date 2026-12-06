@@ -885,26 +885,7 @@ $('cash-form').addEventListener('submit',async e=>{
  await renderCash();
 });
 function renderStats(){const m=matches.find(x=>x.status==='scheduled'&&new Date(x.starts_at)>=new Date());$('next-game').textContent=m?.title||'—';$('next-date').textContent=m?dt(m.starts_at):'Nenhum jogo futuro';if(!m){$('confirmed').textContent='0';return}db.from('attendance').select('id',{count:'exact',head:true}).eq('match_id',m.id).eq('status','confirmed').then(r=>{if(!r.error)$('confirmed').textContent=String(r.count||0)})}
-async function loadPublicBalance(token){
- if(!token||token==='1'){
-  msg('balance-message','Link do caixa inválido. Solicite o link atualizado ao administrador.',true);
-  return;
- }
- const {data,error}=await db.rpc('get_public_group_balance',{p_token:token});
- if(error){
-  console.error('Erro na RPC get_public_group_balance:',{
-   message:error.message,code:error.code,details:error.details,hint:error.hint
-  });
-  msg('balance-message',`Não foi possível consultar o saldo (${error.code||'erro'}): ${error.message}`,true);
-  return;
- }
- if(data===null){
-  console.warn('get_public_group_balance retornou NULL: token não encontrado ou revogado.');
-  msg('balance-message','Token do caixa não encontrado ou revogado. Gere um novo link público no painel do grupo.',true);
-  return;
- }
- $('public-balance-value').textContent=money(data);
-}
+async function loadPublicBalance(token){if(!token||token==='1'){msg('balance-message','Link do caixa inválido. Solicite o link atualizado ao administrador.',true);return}const {data,error}=await db.rpc('get_public_group_balance',{p_token:token});if(error||data===null){msg('balance-message','Link do caixa inválido ou expirado. Solicite um link atualizado ao administrador.',true);return}$('public-balance-value').textContent=money(data)}
 function buildMatchResultWhatsAppMessage(game){
  const teams=Array.isArray(game?.teams)?game.teams:[];
  if(!game||!teams.length)return '';
