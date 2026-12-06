@@ -1144,12 +1144,20 @@ function renderSelectedAttendanceState(){
  const labels={confirmed:'confirmado',declined:'não vai',waitlist:'lista de espera',not_responded:'ainda não respondeu'};
  msg('public-message',`Situação registrada para ${player.player_name}: ${labels[player.attendance_status]||player.attendance_status}.`);
 }
-$('public-refresh-roster').addEventListener('click',async()=>{
+$('public-copy-roster').addEventListener('click',async()=>{
  if(!publicToken&&!publicGroupToken)return;
- const memberId=$('public-member-select').value;
- $('public-refresh-roster').disabled=true;
- try{if(publicGroupToken)await loadGroupMatchAttendance(publicGroupToken,activePublicMatchId,memberId);else await loadAttendance(publicToken,memberId)}catch(e){msg('public-message','Não foi possível atualizar a lista: '+e.message,true)}
- finally{$('public-refresh-roster').disabled=false}
+ const button=$('public-copy-roster');
+ button.disabled=true;
+ try{
+  const copied=await copyAttendanceListToClipboard();
+  if(copied)msg('public-message','Lista copiada para a área de transferência. ⚽');
+  else msg('public-message','Não foi possível copiar automaticamente. Use a janela aberta para copiar a lista.',true);
+ }catch(error){
+  console.error('Erro ao copiar lista de presença:',error);
+  msg('public-message','Não foi possível copiar a lista: '+error.message,true);
+ }finally{
+  button.disabled=false;
+ }
 });
 async function respond(token,memberId,status){
  if(!memberId){msg('public-message','Escolhe teu nome primeiro.',true);return}
