@@ -1,3 +1,3 @@
 # ⚽ MeuFut
 
-**[Abrir o site](https://ebandierars.github.io/MeuFut2/)**
+**[Abrir o site](https://peladex.futbol/)**
