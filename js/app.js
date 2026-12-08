@@ -1128,6 +1128,23 @@ async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=n
  };
  await loadGroupMatchAttendance(token,activePublicMatchId,preserveMemberId);
 }
+async function loadPublicAutomaticDivision(token,matchId){
+ const section=$('public-automatic-division');
+ const container=$('public-automatic-teams');
+ if(!section||!container)return;
+ section.classList.add('hidden');
+ container.innerHTML='';
+ const {data,error}=await db.rpc('get_public_automatic_teams',{p_token:token,p_match_id:matchId});
+ if(error){console.warn('Não foi possível carregar a divisão automática:',error);return}
+ const rows=Array.isArray(data)?data:[];
+ if(!rows.length)return;
+ const grouped=new Map([['Time A',[]],['Time B',[]]]);
+ rows.forEach(row=>{if(grouped.has(row.team_name))grouped.get(row.team_name).push(row)});
+ const teams=[...grouped.entries()].filter(([,players])=>players.length);
+ if(teams.length!==2)return;
+ container.innerHTML=teams.map(([name,players])=>`<article class="team"><h3>${esc(name)} <small>${players.length} jogadores</small></h3><ul>${players.map(player=>`<li>${esc(player.player_name)}${player.is_goalkeeper?' 🧤':''}</li>`).join('')}</ul></article>`).join('');
+ section.classList.remove('hidden');
+}
 async function loadGroupMatchAttendance(token,matchId,preserveMemberId=null){
  publicGroupToken=token;
  publicToken=null;
@@ -1154,6 +1171,7 @@ async function loadGroupMatchAttendance(token,matchId,preserveMemberId=null){
  $('no').onclick=()=>respond(token,select.value,'declined');
  renderSelectedAttendanceState();
  renderPublicRoster();
+ await loadPublicAutomaticDivision(token,matchId);
 }
 function renderSelectedAttendanceState(){
  const memberId=$('public-member-select').value;
