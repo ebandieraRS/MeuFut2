@@ -7,7 +7,7 @@ const levelNumber=v=>Number(Number(v??3).toFixed(1));
 const levelText=v=>levelNumber(v).toFixed(1);
 const validLevel=v=>Number.isFinite(Number(v))&&Number(v)>=1&&Number(v)<=5&&Math.abs(Number(v)*10-Math.round(Number(v)*10))<0.00001;
 const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);
-let db, session, admin=false, members=[], matches=[], publicPlayers=[], publicToken=null, publicGroupToken=null, publicGroupMatches=[], activePublicMatchId=null;
+let db, session, admin=false, members=[], matches=[], publicPlayers=[], publicAutomaticTeams=[], publicToken=null, publicGroupToken=null, publicGroupMatches=[], activePublicMatchId=null;
 let activeGroupId=null, activeGroupName=null, userGroups=[];
 let teamDrafts=new Map(), dirtyTeamDivisions=new Set(), matchHistoryById=new Map();
 const cfgReady=cfg&&cfg.SUPABASE_URL?.startsWith('https://')&&!cfg.SUPABASE_URL.includes('SEU-PROJETO')&&cfg.SUPABASE_PUBLISHABLE_KEY&&!cfg.SUPABASE_PUBLISHABLE_KEY.includes('SUA_CHAVE');
@@ -1115,6 +1115,7 @@ async function loadPublicAutomaticDivision(token,matchId){
  if(!section||!container)return;
  section.classList.add('hidden');
  container.innerHTML='';
+ publicAutomaticTeams=[];
  const {data,error}=await db.rpc('get_public_automatic_teams',{p_token:token,p_match_id:matchId});
  if(error){console.warn('Não foi possível carregar a divisão automática:',error);return}
  const rows=Array.isArray(data)?data:[];
@@ -1123,7 +1124,8 @@ async function loadPublicAutomaticDivision(token,matchId){
  rows.forEach(row=>{if(grouped.has(row.team_name))grouped.get(row.team_name).push(row)});
  const teams=[...grouped.entries()].filter(([,players])=>players.length);
  if(teams.length!==2)return;
- container.innerHTML=teams.map(([name,players])=>`<article class="team"><h3>${esc(name)} <small>${players.length} jogadores</small></h3><ul>${players.map(player=>`<li>${esc(player.player_name)}${player.is_goalkeeper?' 🧤':''}</li>`).join('')}</ul></article>`).join('');
+ publicAutomaticTeams=teams.map(([name,players])=>({name,players}));
+ container.innerHTML=publicAutomaticTeams.map(({name,players})=>`<article class="team"><h3>${esc(name)} <small>${players.length} jogadores</small></h3><ul>${players.map(player=>`<li>${esc(player.player_name)}${player.is_goalkeeper?' 🧤':''}</li>`).join('')}</ul></article>`).join('');
  section.classList.remove('hidden');
 }
 async function loadGroupMatchAttendance(token,matchId,preserveMemberId=null){
@@ -1163,6 +1165,38 @@ function renderSelectedAttendanceState(){
  const labels={confirmed:'confirmado',declined:'não vai',waitlist:'lista de espera',not_responded:'ainda não respondeu'};
  msg('public-message',`Situação registrada para ${player.player_name}: ${labels[player.attendance_status]||player.attendance_status}.`);
 }
+function buildPublicDivisionClipboardText(){
+ if(!publicAutomaticTeams.length)return '';
+ return publicAutomaticTeams.map(({name,players})=>`${name.toUpperCase()} (${players.length} jogadores)\n${players.map((player,index)=>`${index+1}. ${String(player.player_name||'').trim()}${player.is_goalkeeper?' 🧤':''}`).join('\n')}`).join('\n\n');
+}
+async function copyPublicDivisionToClipboard(){
+ const text=buildPublicDivisionClipboardText();
+ if(!text)return false;
+ try{
+  if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return true;}
+ }catch(error){console.warn('Clipboard API falhou; tentando método alternativo.',error)}
+ const textarea=document.createElement('textarea');
+ textarea.value=text;textarea.setAttribute('readonly','');
+ textarea.style.position='fixed';textarea.style.left='-9999px';textarea.style.top='0';
+ document.body.appendChild(textarea);textarea.focus();textarea.select();
+ let copied=false;
+ try{copied=document.execCommand('copy')}catch(error){console.warn('Cópia alternativa falhou.',error)}
+ textarea.remove();
+ if(!copied){window.prompt('Copie a divisão abaixo:',text);return false;}
+ return true;
+}
+$('public-copy-division').addEventListener('click',async()=>{
+ const button=$('public-copy-division');
+ button.disabled=true;
+ try{
+  const copied=await copyPublicDivisionToClipboard();
+  if(copied)msg('public-message','Divisão copiada para a área de transferência. ⚽');
+  else msg('public-message','Não foi possível copiar automaticamente. A divisão ficou disponível para copiar manualmente.',true);
+ }catch(error){
+  console.error('Erro ao copiar divisão:',error);
+  msg('public-message','Não foi possível copiar a divisão: '+error.message,true);
+ }finally{button.disabled=false;}
+});
 $('public-copy-roster').addEventListener('click',async()=>{
  if(!publicToken&&!publicGroupToken)return;
  const button=$('public-copy-roster');

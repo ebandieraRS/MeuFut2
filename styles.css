@@ -156,8 +156,9 @@
 .public-automatic-division{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
 .automatic-division-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .automatic-division-heading h2{margin:0}
+.automatic-division-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .public-automatic-division .team{box-shadow:none;border:1px solid var(--line)}
 .public-automatic-division .team h3{margin:0 0 8px}
 .public-automatic-division .team ul{margin:0;padding-left:20px}
 .public-automatic-division .team li{padding:3px 0}
-@media(max-width:700px){.automatic-division-heading{align-items:flex-start;flex-direction:column}}
+@media(max-width:700px){.automatic-division-heading{align-items:flex-start;flex-direction:column}.automatic-division-actions{width:100%}.automatic-division-actions button{flex:1}}
