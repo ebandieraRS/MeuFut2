@@ -89,7 +89,7 @@ async function loadAppInternal(){
  switcher.value=activeGroupId;show('group-switcher-wrap',userGroups.length>1);
  const me={id:selected.member_id,role:selected.role};
  admin=me.role==='admin';document.querySelectorAll('.admin-only').forEach(el=>show(el.id?el.id:el,admin));
- const a=await db.from('group_members').select('id,display_name,skill_level,attack_level,defense_level,historical_level,active,is_goalkeeper,is_line_goalkeeper,is_fixed').eq('group_id',activeGroupId).eq('active',true).order('display_name');if(a.error)throw a.error;members=a.data||[];populateCashMembers();updateCashFields();
+ const a=await db.from('group_members').select('id,user_id,role,display_name,skill_level,attack_level,defense_level,historical_level,active,is_goalkeeper,is_line_goalkeeper,is_fixed').eq('group_id',activeGroupId).eq('active',true).order('display_name');if(a.error)throw a.error;members=a.data||[];populateCashMembers();updateCashFields();
  const b=await db.from('matches').select('id,title,starts_at,location,player_limit,status,closed_at,vest_washer_member_id,vest_washer_name').eq('group_id',activeGroupId).order('starts_at');if(b.error)throw b.error;
  // Keep the next open games at the top, followed by history (newest completed first).
  const statusRank={scheduled:0,completed:1,cancelled:2};
@@ -135,12 +135,13 @@ async function renderPlayers(){
  const el=$('players');el.innerHTML='';
  if(!members.length){el.innerHTML='<div class="empty">Nenhum jogador cadastrado.</div>';return;}
  members.forEach(p=>{
-  const badges=[p.is_goalkeeper?'Goleiro':null,p.is_line_goalkeeper?'Goleiro linha':null,p.is_fixed?'Fixo · mensalista':null].filter(Boolean);
+  const isOwnAdmin=p.role==='admin'&&p.user_id===session?.user?.id;
+  const badges=[p.role==='admin'?'Administrador':null,p.is_goalkeeper?'Goleiro':null,p.is_line_goalkeeper?'Goleiro linha':null,p.is_fixed?'Fixo · mensalista':null].filter(Boolean);
   const badgeMarkup=badges.length?badges.map(label=>`<span class="player-badge">${label}</span>`).join(''):'<span class="muted small">Sem marcações</span>';
   const attack=levelText(p.attack_level??p.skill_level??3),defense=levelText(p.defense_level??p.skill_level??3),history=levelText(p.historical_level??p.skill_level??3);
   const levelEditor=(field,label,value)=>`<label class="player-level-edit">${label}<input type="number" min="1" max="5" step="0.1" value="${value}" data-level-member="${p.id}" data-level-field="${field}" aria-label="${label} de ${esc(p.display_name)}"></label>`;
   const d=document.createElement('article');d.className='item player-item';
-  d.innerHTML=`<div class="player-main"><div class="player-name-row"><b>${esc(p.display_name)}</b></div><div class="player-ratings"><span class="rating-chip">Ataque ${attack}</span><span class="rating-chip">Defesa ${defense}</span><span class="rating-chip">Histórico ${history}</span></div><div class="player-badges">${badgeMarkup}</div></div>${admin?`<div class="player-admin-controls"><label class="check-label"><input type="checkbox" data-player-flag="is_goalkeeper" data-player="${p.id}" ${p.is_goalkeeper?'checked':''}> Goleiro</label><label class="check-label"><input type="checkbox" data-player-flag="is_line_goalkeeper" data-player="${p.id}" ${p.is_line_goalkeeper?'checked':''}> Goleiro linha</label><label class="check-label"><input type="checkbox" data-player-flag="is_fixed" data-player="${p.id}" ${p.is_fixed?'checked':''}> Fixo</label>${levelEditor('attack_level','Ataque',attack)}${levelEditor('defense_level','Defesa',defense)}${levelEditor('historical_level','Histórico',history)}<button class="secondary" data-disable="${p.id}">Desativar</button></div>`:''}`;
+  d.innerHTML=`<div class="player-main"><div class="player-name-row"><b>${esc(p.display_name)}</b></div><div class="player-ratings"><span class="rating-chip">Ataque ${attack}</span><span class="rating-chip">Defesa ${defense}</span><span class="rating-chip">Histórico ${history}</span></div><div class="player-badges">${badgeMarkup}</div></div>${admin?`<div class="player-admin-controls"><label class="check-label"><input type="checkbox" data-player-flag="is_goalkeeper" data-player="${p.id}" ${p.is_goalkeeper?'checked':''}> Goleiro</label><label class="check-label"><input type="checkbox" data-player-flag="is_line_goalkeeper" data-player="${p.id}" ${p.is_line_goalkeeper?'checked':''}> Goleiro linha</label><label class="check-label"><input type="checkbox" data-player-flag="is_fixed" data-player="${p.id}" ${p.is_fixed?'checked':''}> Fixo</label>${levelEditor('attack_level','Ataque',attack)}${levelEditor('defense_level','Defesa',defense)}${levelEditor('historical_level','Histórico',history)}${isOwnAdmin?'<span class="muted small">Sua conta é administradora deste grupo e não pode ser desativada.</span>':`<button class="secondary" data-disable="${p.id}">Desativar</button>`}</div>`:''}`;
   el.appendChild(d);
  });
  el.querySelectorAll('[data-level-field]').forEach(x=>x.onchange=async()=>{
@@ -183,7 +184,7 @@ async function renderPlayers(){
   toast(`${labels[field]} ${next?'ativado':'desativado'} para ${player?.display_name||'jogador'}.`);
   await renderPlayers();
  }));
- el.querySelectorAll('[data-disable]').forEach(x=>x.onclick=async()=>{if(!confirm('Desativar jogador?'))return;const {error}=await db.from('group_members').update({active:false}).eq('id',x.dataset.disable).eq('group_id',activeGroupId);if(error)toast(error.message);else await loadApp();});
+ el.querySelectorAll('[data-disable]').forEach(x=>x.onclick=async()=>{const player=members.find(p=>p.id===x.dataset.disable);if(player?.role==='admin'&&player.user_id===session?.user?.id)return toast('Sua conta é administradora deste grupo e não pode ser desativada.');if(!confirm('Desativar jogador?'))return;const {error}=await db.from('group_members').update({active:false}).eq('id',x.dataset.disable).eq('group_id',activeGroupId);if(error)toast(error.message);else await loadApp();});
 }
 $('quick-match-admin').addEventListener('click',()=>createQuickMatch(false));
 $('quick-match-public').addEventListener('click',()=>createQuickMatch(true));
@@ -1127,6 +1128,23 @@ async function loadGroupAttendance(token,preserveMatchId=null,preserveMemberId=n
  };
  await loadGroupMatchAttendance(token,activePublicMatchId,preserveMemberId);
 }
+async function loadPublicAutomaticDivision(token,matchId){
+ const section=$('public-automatic-division');
+ const container=$('public-automatic-teams');
+ if(!section||!container)return;
+ section.classList.add('hidden');
+ container.innerHTML='';
+ const {data,error}=await db.rpc('get_public_automatic_teams',{p_token:token,p_match_id:matchId});
+ if(error){console.warn('Não foi possível carregar a divisão automática:',error);return}
+ const rows=Array.isArray(data)?data:[];
+ if(!rows.length)return;
+ const grouped=new Map([['Time A',[]],['Time B',[]]]);
+ rows.forEach(row=>{if(grouped.has(row.team_name))grouped.get(row.team_name).push(row)});
+ const teams=[...grouped.entries()].filter(([,players])=>players.length);
+ if(teams.length!==2)return;
+ container.innerHTML=teams.map(([name,players])=>`<article class="team"><h3>${esc(name)} <small>${players.length} jogadores</small></h3><ul>${players.map(player=>`<li>${esc(player.player_name)}${player.is_goalkeeper?' 🧤':''}</li>`).join('')}</ul></article>`).join('');
+ section.classList.remove('hidden');
+}
 async function loadGroupMatchAttendance(token,matchId,preserveMemberId=null){
  publicGroupToken=token;
  publicToken=null;
@@ -1153,6 +1171,7 @@ async function loadGroupMatchAttendance(token,matchId,preserveMemberId=null){
  $('no').onclick=()=>respond(token,select.value,'declined');
  renderSelectedAttendanceState();
  renderPublicRoster();
+ await loadPublicAutomaticDivision(token,matchId);
 }
 function renderSelectedAttendanceState(){
  const memberId=$('public-member-select').value;
